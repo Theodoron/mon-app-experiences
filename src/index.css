@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+/* Police Quicksand (optionnel) */
+@import url("https://fonts.googleapis.com/css2?family=Quicksand:wght@400;600;700&display=swap");
+
+:root { --brand: #4E2A84; }
+html, body { font-family: "Quicksand", system-ui, Segoe UI, Roboto, sans-serif; }
