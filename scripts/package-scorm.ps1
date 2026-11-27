@@ -3,13 +3,16 @@ $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $dist = Join-Path $root "dist"
 $outDir = Join-Path $root "scorm"
-$zipPath = Join-Path $outDir "fiches-experience-scorm.zip"
-$title = "Fiches Experience"
+$zipPath = Join-Path $outDir "fiches-experience-scorm-2004.zip"
+$title = "Exp&#233;riences et Comp&#233;tences"
 
 Set-Location $root
 
 Write-Host "Building application..."
-npm run build
+npm.cmd run build
+if ($LASTEXITCODE -ne 0) {
+  throw "Application build failed. SCORM package was not created."
+}
 
 if (!(Test-Path $dist)) {
   throw "The dist folder was not generated."
@@ -37,9 +40,6 @@ $manifest = @"
 <manifest identifier="fiches-experience-scorm" version="1.0"
   xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
   xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"
-  xmlns:adlseq="http://www.adlnet.org/xsd/adlseq_v1p3"
-  xmlns:adlnav="http://www.adlnet.org/xsd/adlnav_v1p3"
-  xmlns:imsss="http://www.imsglobal.org/xsd/imsss"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <metadata>
     <schema>ADL SCORM</schema>
@@ -50,9 +50,6 @@ $manifest = @"
       <title>$title</title>
       <item identifier="item-fiches-experience" identifierref="res-fiches-experience">
         <title>$title</title>
-        <imsss:sequencing>
-          <imsss:controlMode choice="true" flow="true" />
-        </imsss:sequencing>
       </item>
     </organization>
   </organizations>

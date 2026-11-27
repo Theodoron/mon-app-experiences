@@ -174,6 +174,7 @@ const SCORM = {
     return cur && cur.API ? cur.API : null;
   },
   init() {
+    if (this.api && this.version) return true;
     try {
       this.api = this._findAPI2004(window) || this._findInOpener2004(window);
       if (this.api && this.api.Initialize && this.api.Initialize("") === "true") { this.version = "2004"; return true; }
@@ -240,7 +241,15 @@ const SCORM = {
 const PREFIX_URI = "LZURI:";
 const Codec = {
   encode(obj) {
-    const raw = JSON.stringify({ v: 3, c: "lz-uri", data: obj });
+    // Keep the unchanged teaching example by reference, rather than storing its full text.
+    const exampleContent = ({ id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...content }) => {
+      void _id; void _createdAt; void _updatedAt;
+      return JSON.stringify(content);
+    };
+    const data = obj.map(item => exampleContent(item) === exampleContent(exampleExperience)
+      ? { exampleRef: true, id: item.id, createdAt: item.createdAt, updatedAt: item.updatedAt }
+      : item);
+    const raw = JSON.stringify({ v: 4, c: "lz-uri", data });
     const uri = LZString.compressToEncodedURIComponent(raw) || "";
     return PREFIX_URI + uri;
   },
@@ -249,7 +258,13 @@ const Codec = {
     try {
       if (str.startsWith(PREFIX_URI)) {
         const json = LZString.decompressFromEncodedURIComponent(str.slice(PREFIX_URI.length));
-        if (!json) return null; const parsed = JSON.parse(json); return parsed?.data ?? null;
+        if (!json) return null; const parsed = JSON.parse(json);
+        if (parsed?.v === 4 && Array.isArray(parsed.data)) {
+          return parsed.data.map(item => item.exampleRef === true
+            ? { ...exampleExperience, id: item.id, createdAt: item.createdAt, updatedAt: item.updatedAt }
+            : item);
+        }
+        return parsed?.data ?? null;
       }
       const t = str.trim();
       if (t.startsWith("{") || t.startsWith("[")) { const p = JSON.parse(t); return Array.isArray(p) ? p : p?.data ?? null; }
@@ -674,13 +689,19 @@ export default function ExperienceApp() {
     try {
       if (SCORM.api) {
         const payload = Codec.encode(listToSave || []);
-        SCORM.setSuspendData(payload);
+        if (!SCORM.setSuspendData(payload)) {
+          throw new Error("Moodle a refusé les données de la fiche (capacité de sauvegarde possiblement dépassée).");
+        }
         SCORM.setExitSuspend();
         if (options.markCompleted || hasCompletionReadyExperience(listToSave)) SCORM.setCompleted();
         else SCORM.setIncomplete();
-        SCORM.commit();
+        if (!SCORM.commit()) throw new Error("Moodle n’a pas confirmé la sauvegarde.");
       }
-    } catch {}
+      return true;
+    } catch (error) {
+      alert(`${error.message}\nVotre saisie est conservée. Ne fermez pas la page avant d’avoir sauvegardé vos données.`);
+      return false;
+    }
   }
 
   // Handlers
@@ -689,21 +710,24 @@ export default function ExperienceApp() {
     e.preventDefault();
     if (!editing.titre?.trim()) { alert("L'intitulé est requis."); return; }
     const now = new Date().toISOString();
-    if (isEditing) {
-      setList(prev => { const updated = prev.map(x => (x.id === editing.id ? { ...editing, updatedAt: now } : x)); persist(updated); return updated; });
-    } else {
-      setList(prev => { const updated = [{ ...editing, updatedAt: now }, ...prev]; persist(updated); return updated; });
-    }
+    const updated = isEditing
+      ? list.map(x => (x.id === editing.id ? { ...editing, updatedAt: now } : x))
+      : [{ ...editing, updatedAt: now }, ...list];
+    if (!persist(updated)) return;
+    setList(updated);
     resetForm();
   }
   function editItem(it) { setEditing({ ...it }); setIsEditing(true); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function duplicateItem(it) {
     const copy = { ...it, id: uid(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), numero: it.numero ? `${it.numero}-bis` : "" };
-    setList(prev => { const updated = [copy, ...prev]; persist(updated); return updated; });
+    const updated = [copy, ...list];
+    if (persist(updated)) setList(updated);
   }
   function deleteItem(id) {
     if (confirm("Supprimer cette fiche ?")) {
-      setList(prev => { const updated = prev.filter(x => x.id !== id); persist(updated); return updated; });
+      const updated = list.filter(x => x.id !== id);
+      if (!persist(updated)) return;
+      setList(updated);
       if (isEditing && editing.id === id) resetForm();
     }
   }
