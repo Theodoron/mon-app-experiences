@@ -213,9 +213,22 @@ const SCORM = {
   },
   getSuspendData() { return this.getValue("cmi.suspend_data"); },
   setSuspendData(data) { return this.setValue("cmi.suspend_data", data); },
+  getCompletionStatus() {
+    if (this.version === "2004") return this.getValue("cmi.completion_status");
+    if (this.version === "1.2") return this.getValue("cmi.core.lesson_status");
+    return "";
+  },
+  isCompleted() {
+    return ["completed", "passed"].includes(this.getCompletionStatus());
+  },
   setIncomplete() {
+    if (this.isCompleted()) return;
     if (this.version === "2004") this.setValue("cmi.completion_status", "incomplete");
     else if (this.version === "1.2") this.setValue("cmi.core.lesson_status", "incomplete");
+  },
+  setCompleted() {
+    if (this.version === "2004") this.setValue("cmi.completion_status", "completed");
+    else if (this.version === "1.2") this.setValue("cmi.core.lesson_status", "completed");
   },
   setExitSuspend() {
     if (this.version === "2004") this.setValue("cmi.exit", "suspend");
@@ -250,6 +263,8 @@ const Codec = {
 /* ===== Util ===== */
 function uid() { return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`; }
 
+const LOGO_SRC = "logo.png?v=20260626";
+
 const emptyExperience = () => ({
   id: uid(),
   numero: "", titre: "", periode: "", typeOrganisation: "", produitsMarcheActivite: "",
@@ -262,6 +277,39 @@ const emptyExperience = () => ({
   bilan: "", notes: "", tags: "",
   createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 });
+
+function hasText(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isExampleExperience(item) {
+  return item?.numero === "EX-1";
+}
+
+function hasAnyCompetence(item) {
+  return [
+    item?.competencesMobilisees?.connaissances,
+    item?.competencesMobilisees?.savoirFaire,
+    item?.competencesMobilisees?.savoirEtre,
+    item?.competencesDeveloppees?.connaissances,
+    item?.competencesDeveloppees?.savoirFaire,
+    item?.competencesDeveloppees?.savoirEtre,
+  ].some(hasText);
+}
+
+function isCompletionReadyExperience(item) {
+  return (
+    !isExampleExperience(item) &&
+    hasText(item?.titre) &&
+    hasText(item?.mission) &&
+    hasAnyCompetence(item) &&
+    hasText(item?.bilan)
+  );
+}
+
+function hasCompletionReadyExperience(items) {
+  return Array.isArray(items) && items.some(isCompletionReadyExperience);
+}
 
 /* ===== Fiche exemple (injectée si liste vide) ===== */
 const exampleExperience = {
@@ -321,8 +369,18 @@ function useOnClickOutside(ref, handler) {
 
 function HelpTip({ text }) {
   const [open, setOpen] = useState(false);
+  const [visible, setVisible] = useState(false);
   const boxRef = useRef(null);
   useOnClickOutside(boxRef, () => setOpen(false));
+
+  useEffect(() => {
+    if (open) {
+      setVisible(true);
+      return undefined;
+    }
+    const timeout = setTimeout(() => setVisible(false), 180);
+    return () => clearTimeout(timeout);
+  }, [open]);
 
   useEffect(() => {
     const onEsc = (e) => e.key === "Escape" && setOpen(false);
@@ -331,6 +389,21 @@ function HelpTip({ text }) {
   }, []);
 
   if (!text) return null;
+  const helpIcons = {
+    "ℹ": "M12 11v6M12 7h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+    "⚙": "m10 3-.5 3-2 1-3-.5-2 3 2 2v2l-2 2 2 3 3-.5 2 1 .5 3h4l.5-3 2-1 3 .5 2-3-2-2v-2l2-2-2-3-3 .5-2-1L14 3h-4ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+    "🏷": "M3 3h8l10 10-8 8L3 11V3ZM7 7h.01",
+    "👉": "M4 12h15m-6-6 6 6-6 6",
+    "✔": "m5 12 4 4L19 6",
+    "👍": "M7 10v11H3V10h4Zm0 0 5-8a2 2 0 0 1 2 2l-1 6h6a2 2 0 0 1 2 2l-2 7a2 2 0 0 1-2 2H7",
+    "👎": "M7 14V3H3v11h4Zm0 0 5 8a2 2 0 0 0 2-2l-1-6h6a2 2 0 0 0 2-2l-2-7a2 2 0 0 0-2-2H7",
+    "💪": "M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 2M4 17l2 2a7 7 0 0 0 12-2",
+    "📝": "M14 3H5v18h14v-9M9 15l1-4L18 3l3 3-8 8-4 1ZM16 5l3 3",
+    "🌟": "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z",
+  };
+  const helpSymbol = Array.from(text)[0];
+  const helpIcon = helpIcons[helpSymbol];
+  const helpContent = helpIcon ? text.slice(helpSymbol.length).replace(/^\uFE0F?\s*/, "") : text;
   return (
     <span className="relative inline-block align-middle">
       <button
@@ -338,20 +411,27 @@ function HelpTip({ text }) {
         onClick={() => setOpen((o) => !o)}
         aria-label="Aide"
         className="ml-4 inline-flex items-center justify-center w-4 h-4 rounded-full text-[9 px] leading-none print:hidden
-           text-white bg-[#9d95b9] hover:bg-[#a19ab9]
-           ring-1 ring-white/40 focus:outline-none focus:ring-2 focus:ring-violet-300/60"
+           pop-help text-white bg-[#F4A261] hover:bg-[#E98F45]
+           ring-1 ring-white/40 focus:outline-none focus:ring-2 focus:ring-orange-300/60"
         title="Aide"
       >
         ?
       </button>
-      {open && (
+      {visible && (
         <div
           ref={boxRef}
-          className="absolute z-20 mt-2 w-72 max-w-[80vw] right-0 print:hidden
-             bg-[#F3EEFF] border border-[#E4DBFF] text-slate-700
-             shadow-xl rounded-xl p-3 text-sm"
+          className={`pop-tooltip absolute z-20 mt-2 w-72 max-w-[80vw] right-0 print:hidden
+             bg-[#FFFBF6] border border-[#FFF0E0] text-slate-700
+             shadow-xl rounded-xl p-3 text-sm
+             origin-top-right
+             ${open ? "animate-[help-pop-in_220ms_cubic-bezier(.2,1.4,.35,1)_both]" : "animate-[help-pop-out_160ms_ease-in_both] pointer-events-none"}`}
         >
-          {text}
+          {helpIcon && (
+            <svg className="pop-tooltip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={helpIcon} />
+            </svg>
+          )}
+          {helpContent}
         </div>
       )}
     </span>
@@ -375,7 +455,7 @@ function Input({ label, value, onChange, type = "text", placeholder = "", requir
       <input
         type={type}
         className="w-full bg-white border border-slate-200 rounded-2xl px-3 py-2 shadow-sm
-                   focus:outline-none focus:ring-2 focus:ring-[#4E2A84] focus:border-[#4E2A84]
+                  focus:outline-none focus:ring-2 focus:ring-[#20234A] focus:border-[#20234A]
                    placeholder:text-slate-400"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -387,11 +467,24 @@ function Input({ label, value, onChange, type = "text", placeholder = "", requir
 }
 
 function TextArea({ label, value, onChange, rows = 3, placeholder = "", help }) {
+  const textareaRef = useRef(null);
+  const minHeightRef = useRef(0);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (!minHeightRef.current) minHeightRef.current = el.offsetHeight;
+
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, minHeightRef.current)}px`;
+  }, [value, rows]);
+
   return (
     <label className="block mb-3">
       <Label help={help}>{label}</Label>
       <textarea
-        className="w-full bg-white border border-slate-200 rounded-2xl px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#4E2A84] focus:border-[#4E2A84] placeholder:text-slate-400"
+        ref={textareaRef}
+        className="w-full bg-white border border-slate-200 rounded-2xl px-3 py-2 shadow-sm resize-none overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#20234A] focus:border-[#20234A] placeholder:text-slate-400"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         rows={rows}
@@ -401,15 +494,114 @@ function TextArea({ label, value, onChange, rows = 3, placeholder = "", help }) 
   );
 }
 
-function Section({ title, children, subtitle }) {
+function Section({ title, children, subtitle, icon }) {
   return (
-    <div className="bg-[#F5F0FA] rounded-2xl p-5 shadow-sm border border-[#E2D9F3]">
+    <div className="pop-section bg-[#FFFBF6] rounded-2xl p-5 shadow-sm border border-[#FFF0E0]">
       <div className="mb-4">
-        <h3 className="text-xl font-semibold text-slate-800">{title}</h3>
+        <h3 className="pop-section-title text-xl font-semibold text-[#20234A]">
+          <svg className="pop-section-icon print:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={icon} />
+          </svg>
+          {title}
+        </h3>
         {subtitle && <p className="text-base text-slate-500 mt-1">{subtitle}</p>}
       </div>
       <div className="grid md:grid-cols-2 gap-4">{children}</div>
     </div>
+  );
+}
+
+function IntroIcon({ type }) {
+  const paths = {
+    start: (
+      <>
+        <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z" />
+        <path d="M7 9h10M7 13h6" />
+      </>
+    ),
+    write: (
+      <>
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </>
+    ),
+    search: (
+      <>
+        <circle cx="11" cy="11" r="7" />
+        <path d="m16 16 4 4" />
+      </>
+    ),
+    example: (
+      <>
+        <path d="M6 3h9l5 5v13H6Z" />
+        <path d="M14 3v6h6" />
+        <path d="M9 14h6" />
+        <path d="M9 18h4" />
+      </>
+    ),
+  };
+
+  return (
+    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FFF0E0] text-[#C9772F]">
+      <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 fill-none stroke-current stroke-2 stroke-linecap-round stroke-linejoin-round">
+        {paths[type]}
+      </svg>
+    </span>
+  );
+}
+
+function PrintField({ label, value }) {
+  return (
+    <div className="break-inside-avoid">
+      <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-1 text-sm font-semibold text-[#20234A]">{value || "-"}</dd>
+    </div>
+  );
+}
+
+function PrintSection({ title, children, icon }) {
+  return (
+    <section className="break-inside-avoid rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 className="mb-2 border-b border-[#FFF0E0] pb-2 text-sm font-bold uppercase tracking-wide text-[#20234A]">
+        <svg className="pop-print-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+        {title}
+      </h2>
+      <div className="space-y-2 text-[13px] leading-relaxed text-slate-700">{children}</div>
+    </section>
+  );
+}
+
+function PrintText({ label, value }) {
+  return (
+    <p className="whitespace-pre-wrap">
+      {label && <strong className="text-slate-800">{label} : </strong>}
+      {value || "-"}
+    </p>
+  );
+}
+
+function GlobalStyles() {
+  return (
+    <style>{`
+      @media print {
+        @page { size: A4; margin: 12mm; }
+        html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        body { background: #FFFEFB; }
+      }
+      @keyframes help-pop-in {
+        0% { opacity: 0; transform: translateY(-6px) scale(0.9); }
+        70% { opacity: 1; transform: translateY(1px) scale(1.04); }
+        100% { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes help-pop-out {
+        0% { opacity: 1; transform: translateY(0) scale(1); }
+        100% { opacity: 0; transform: translateY(-5px) scale(0.92); }
+      }
+      @keyframes page-enter {
+        0% { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(3px); }
+        100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+      }
+    `}</style>
   );
 }
 
@@ -422,13 +614,28 @@ export default function ExperienceApp() {
   const [filterSecteur, setFilterSecteur] = useState("");
   const [sortKey, setSortKey] = useState("createdAt");
   const [sortDir, setSortDir] = useState("desc");
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isPageEntering, setIsPageEntering] = useState(true);
+
+  function goToPage(started) {
+    setHasStarted(started);
+    setIsPageEntering(false);
+    requestAnimationFrame(() => setIsPageEntering(true));
+  }
 
   // Impression d'une fiche unique
   const [printItem, setPrintItem] = useState(null);
   function printOne(it) {
     setPrintItem(it);
-    setTimeout(() => { window.print(); }, 50);
   }
+  function printCurrent() {
+    setPrintItem({ ...editing });
+  }
+  useEffect(() => {
+    if (!printItem) return;
+    const frame = requestAnimationFrame(() => window.print());
+    return () => cancelAnimationFrame(frame);
+  }, [printItem]);
   useEffect(() => {
     const after = () => setPrintItem(null);
     window.addEventListener('afterprint', after);
@@ -463,13 +670,14 @@ export default function ExperienceApp() {
   }, []);
 
   // Persistance (vers SCORM uniquement si dispo)
-  function persist(listToSave) {
+  function persist(listToSave, options = {}) {
     try {
       if (SCORM.api) {
         const payload = Codec.encode(listToSave || []);
         SCORM.setSuspendData(payload);
         SCORM.setExitSuspend();
-        SCORM.setIncomplete();
+        if (options.markCompleted || hasCompletionReadyExperience(listToSave)) SCORM.setCompleted();
+        else SCORM.setIncomplete();
         SCORM.commit();
       }
     } catch {}
@@ -547,7 +755,7 @@ export default function ExperienceApp() {
     const headerStyle = {
       font: { bold: true, color: { rgb: "FFFFFF" } },
       alignment: { horizontal: "center", vertical: "center", wrapText: true },
-      fill: { type: "pattern", patternType: "solid", fgColor: { rgb: "4E2A84" } },
+      fill: { type: "pattern", patternType: "solid", fgColor: { rgb: "20234A" } },
       border: {
         top: { style: "thin", color: { rgb: "EEEEEE" } },
         bottom: { style: "thin", color: { rgb: "EEEEEE" } },
@@ -575,52 +783,194 @@ export default function ExperienceApp() {
     XLSX.writeFile(wb, `fiches-experience_${new Date().toISOString().slice(0,10)}.xlsx`);
   }
 
+  if (!hasStarted) {
+    return (
+      <div className={`pop-interface pop-home min-h-screen bg-[#FFFBF6] text-slate-800 print:bg-white ${isPageEntering ? "animate-[page-enter_360ms_cubic-bezier(.22,1,.36,1)_both]" : "opacity-0"}`}>
+        <GlobalStyles />
+        <div className="pop-header bg-[#1F234B] text-white shadow-md shadow-slate-900/20
+                        print:bg-[#1F234B] print:text-white
+                        print:[-webkit-print-color-adjust:exact]
+                        print:[print-color-adjust:exact]">
+          <div className="max-w-6xl mx-auto px-4 py-6 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => goToPage(false)}
+                className="rounded-full focus:outline-none focus:ring-2 focus:ring-[#F3B455] focus:ring-offset-2 focus:ring-offset-[#1F234B]"
+                aria-label="Retourner à la page d'accueil"
+              >
+                <svg className="pop-brand-icon print:hidden" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <rect width="40" height="40" rx="11" fill="currentColor" />
+                  <circle cx="20" cy="20" r="12" stroke="white" strokeWidth="1.25" opacity=".9" />
+                  <path d="M20 8v2m12 10h-2M20 32v-2M8 20h2" stroke="white" strokeWidth="1.25" strokeLinecap="round" opacity=".65" />
+                  <path d="m26 14-3.5 8.5L14 26l3.5-8.5L26 14Z" stroke="white" strokeWidth="1.25" strokeLinejoin="round" />
+                  <path d="m26 14-8.5 3.5 5 5L26 14Z" fill="#C27832" stroke="#C27832" strokeWidth=".5" strokeLinejoin="round" />
+                  <circle cx="20" cy="20" r="1.25" fill="white" />
+                </svg>
+                <img src={LOGO_SRC} alt="Logo" className="hidden print:block print:w-16 print:h-16" />
+              </button>
+              <div>
+                <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Expériences & <span className="pop-title-accent">Compétences</span></h1>
+                <p className="text-white/80 text-sm md:text-base print:text-white">
+                  Analyser son parcours et formaliser ses acquis
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <main className="max-w-6xl mx-auto px-4 py-8 md:py-12">
+          <section className="grid lg:grid-cols-[1.25fr_0.75fr] gap-x-6 gap-y-12 lg:gap-x-10 lg:gap-y-0 items-start">
+            <div className="flex flex-col justify-center">
+              <p className="text-sm font-semibold uppercase tracking-wide text-[#C9772F] mb-3">
+                <svg className="pop-start-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" />
+                  <path d="m16 8-2.5 5.5L8 16l2.5-5.5L16 8Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                </svg>
+                Avant de commencer
+              </p>
+              <h2 className="text-3xl md:text-5xl font-bold leading-tight text-[#20234A]">
+                Expériences & <span className="pop-title-accent">Compétences</span>
+              </h2>
+              <p className="mt-5 text-lg text-slate-700 max-w-3xl">
+                Cette application vous mène à une « relecture » de vos expériences afin de mieux comprendre ce qu'elles révèlent de vous : vos compétences, vos intérêts, vos façons d'agir. Ces réflexions offrent des pistes utiles dans une démarche d'orientation.
+              </p>
+
+              <div className="mt-7 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => goToPage(true)}
+                  className="pop-primary px-5 py-3 rounded-xl bg-[#1F234B] text-white font-semibold shadow-sm hover:bg-[#2A2F64] transition"
+                >
+                  <svg className="pop-access-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect x="7" y="5" width="13" height="16" rx="2" stroke="currentColor" strokeWidth="1.6" />
+                    <path d="M16 5V3H4v14h3m4-7h5m-5 4h5m-5 4h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  Accéder aux fiches
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#FFF0E0] rounded-2xl p-4 md:p-5 shadow-sm">
+              <h3 className="text-lg font-semibold text-[#20234A] mb-3">
+                <svg className="pop-purpose-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M9 17v-1.2c0-1-.5-1.8-1.2-2.5a6 6 0 1 1 8.4 0c-.7.7-1.2 1.5-1.2 2.5V17H9Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M9 20h6m-5 3h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
+                À quoi sert cet outil ?
+              </h3>
+              <div className="space-y-3 text-[13px] leading-relaxed">
+                <div className="border-l-4 border-[#F3B455] pl-4">
+                  <p className="text-sm font-semibold text-slate-700 text-left">
+                    Cette petite application doit permettre de garder une trace des expériences vécues, qu'elles soient personnelles, professionnelles, associatives ou autres. Elles peuvent être saisies, conservées et retrouvées facilement.
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1.5rem_1fr] gap-3 items-start">
+                  <IntroIcon type="start" />
+                  <p className="text-slate-600">
+                    Dans un premier temps, elles s'écrivent simplement comme elles sont comprises, sans chercher à tout détailler.
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1.5rem_1fr] gap-3 items-start">
+                  <IntroIcon type="write" />
+                  <p className="text-slate-600">
+                    Chaque fiche aide à décrire les activités réalisées, les contextes rencontrés et les compétences mobilisées ou développées.
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1.5rem_1fr] gap-3 items-start">
+                  <IntroIcon type="search" />
+                  <p className="text-slate-600">
+                    Les expériences restent sauvegardées et se retrouvent dans le tableau en bas de page pour nourrir une réflexion, un projet ou un dossier.
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1.5rem_1fr] gap-3 items-start">
+                  <IntroIcon type="example" />
+                  <p className="text-slate-600">
+                    Une fiche "Exemple" (EX-1) vous est proposée lors de votre première connexion. Consultez-la si vous souhaitez mieux comprendre les attendus pour ce type de document.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 print:bg-white">
+    <div className={`pop-interface min-h-screen bg-[#FFFEFB] print:bg-white ${isPageEntering ? "animate-[page-enter_360ms_cubic-bezier(.22,1,.36,1)_both]" : "opacity-0"}`}>
+      <GlobalStyles />
       {/* Styles print globaux pour préserver les couleurs */}
       <style>{`
         @media print {
+          @page { size: A4; margin: 12mm; }
           html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          body { background: #FFFEFB; }
+        }
+        @keyframes help-pop-in {
+          0% { opacity: 0; transform: translateY(-6px) scale(0.9); }
+          70% { opacity: 1; transform: translateY(1px) scale(1.04); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes help-pop-out {
+          0% { opacity: 1; transform: translateY(0) scale(1); }
+          100% { opacity: 0; transform: translateY(-5px) scale(0.92); }
         }
       `}</style>
 
       {/* Bandeau */}
-      <div className="bg-[#4E2A84] text-white
-                      print:bg-[#4E2A84] print:text-white
+      <div className={`${printItem ? "print:hidden " : ""}pop-header bg-[#1F234B] text-white shadow-md shadow-slate-900/20
+                      print:bg-[#1F234B] print:text-white
                       print:[-webkit-print-color-adjust:exact]
-                      print:[print-color-adjust:exact]">
+                      print:[print-color-adjust:exact]`}>
         <div className="max-w-6xl mx-auto px-4 py-6 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">
             {/* Place logo.png dans /public et ajuste la taille avec w-XX h-XX */}
-            <img src="logo.png" alt="Logo" className="w-20 h-20 print:w-16 print:h-16" />
+            <button
+              type="button"
+              onClick={() => goToPage(false)}
+              className="rounded-full focus:outline-none focus:ring-2 focus:ring-[#F3B455] focus:ring-offset-2 focus:ring-offset-[#1F234B]"
+              aria-label="Retourner à la page d'accueil"
+            >
+              <svg className="pop-brand-icon print:hidden" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <rect width="40" height="40" rx="11" fill="currentColor" />
+                  <circle cx="20" cy="20" r="12" stroke="white" strokeWidth="1.25" opacity=".9" />
+                  <path d="M20 8v2m12 10h-2M20 32v-2M8 20h2" stroke="white" strokeWidth="1.25" strokeLinecap="round" opacity=".65" />
+                  <path d="m26 14-3.5 8.5L14 26l3.5-8.5L26 14Z" stroke="white" strokeWidth="1.25" strokeLinejoin="round" />
+                  <path d="m26 14-8.5 3.5 5 5L26 14Z" fill="#C27832" stroke="#C27832" strokeWidth=".5" strokeLinejoin="round" />
+                  <circle cx="20" cy="20" r="1.25" fill="white" />
+                </svg>
+                <img src={LOGO_SRC} alt="Logo" className="hidden print:block print:w-16 print:h-16" />
+            </button>
             <div>
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Fiches Expérience</h1>
+              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Expériences & <span className="pop-title-accent">Compétences</span></h1>
               <p className="text-white/80 text-sm md:text-base print:text-white">
-                Analysez, saisissez et retrouvez vos expériences
+                Analyser son parcours et formaliser ses acquis
               </p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2 items-center print:hidden">
-            <button onClick={exportXLSX} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 shadow-sm transition">Exporter en XLSX</button>
-            <button onClick={resetForm} className="px-3 py-2 rounded-xl bg-white text-[#4E2A84] font-semibold shadow-sm hover:opacity-95 transition">Nouvelle fiche</button>
-            <button onClick={() => window.print()} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 shadow-sm transition">Imprimer en PDF</button>
+            <button onClick={exportXLSX} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 shadow-sm transition"><svg className="pop-toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5" /></svg>Exporter en XLSX</button>
+            <button onClick={resetForm} className="pop-primary px-3 py-2 rounded-xl bg-[#F3B455] text-[#20234A] font-semibold border-[0.5px] border-white shadow-sm hover:opacity-95 transition"><svg className="pop-toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 14h8m-4-4v8" /></svg>Nouvelle fiche</button>
+            <button onClick={printCurrent} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 shadow-sm transition"><svg className="pop-toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7v-7ZM17 11h.01" /></svg>Imprimer en PDF</button>
           </div>
         </div>
       </div>
 
       {/* Formulaire */}
       <div className="max-w-6xl mx-auto p-4 space-y-6">
-        <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-5 shadow-md border border-slate-200 space-y-4">
+        <h2 className="pop-form-heading print:hidden">Une fiche, une <span>Expérience</span></h2>
+        <form onSubmit={handleSubmit} className={`${printItem ? "print:hidden " : ""}bg-white rounded-2xl p-5 shadow-md border border-slate-200 space-y-4`}>
           <div className="grid md:grid-cols-3 gap-4">
             <Input label="N°"
               value={editing.numero} onChange={(v) => setEditing(s => ({ ...s, numero: v }))} />
-            <Input label="Période (dates)"
+            <Input label={<><svg className="pop-field-icon print:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 11h18M7 15h3m4 0h3" /></svg>Période (dates)</>}
               value={editing.periode} onChange={(v) => setEditing(s => ({ ...s, periode: v }))} placeholder="ex: Automne 2023" />
-            <Input label="Intitulé de l’expérience" required
+            <Input label={<><svg className="pop-field-icon print:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3h8l10 10-8 8L3 11V3Z" /><circle cx="7.5" cy="7.5" r="1" /></svg>Intitulé de l’expérience</>} required
               value={editing.titre} onChange={(v) => setEditing(s => ({ ...s, titre: v }))} />
           </div>
 
-          <Section title="Contexte / Organisation" subtitle="💡 Cette section doit permettre de décrire l’environnement de l’expérience">
+          <Section icon="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h4v12M2 21h20M8 7h4M8 11h4M8 15h4M8 21v-3h4v3" title="Contexte / Organisation" subtitle="💡 Cette section doit permettre de décrire l’environnement de l’expérience">
             <Input label="Type d’entreprise ou organisation"
               help="ℹ️ Indiquer dans quel type de structure l'expérience s'est déroulée : Association, TPE, PME, administration, laboratoire, etc."
               value={editing.typeOrganisation} onChange={(v) => setEditing(s => ({ ...s, typeOrganisation: v }))} />
@@ -641,7 +991,7 @@ export default function ExperienceApp() {
               value={editing.cultureEntreprise} onChange={(v) => setEditing(s => ({ ...s, cultureEntreprise: v }))} />
           </Section>
 
-          <Section title="Rôle et activités" subtitle="💡 Cette section doit permettre de décrire ce qui a été réalisé dans la situation, l'expérience">
+          <Section icon="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M5 7h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM3 12a22 22 0 0 0 18 0M12 12v3" title="Rôle et activités" subtitle="💡 Cette section doit permettre de décrire ce qui a été réalisé dans la situation, l'expérience">
             <TextArea label="Mission (rôle, activités principales)"
               help="⚙️ Ce qui a été fait concrètement (verbes d’action, livrables). Ce qui était attendu, ce qu'il vous incombait de réaliser"
               value={editing.mission} onChange={(v) => setEditing(s => ({ ...s, mission: v }))} />
@@ -656,7 +1006,7 @@ export default function ExperienceApp() {
               value={editing.tags} onChange={(v) => setEditing(s => ({ ...s, tags: v }))} placeholder="ex: bénévolat; culturel; logistique" />
           </Section>
 
-          <Section title="Compétences mobilisées" subtitle="💡 Dans cette section, vous devez décrire les compétences qui étaient attendues dès le départ pour remplir votre mission et sur lesquelles vous vous êtes appuyé pour agir.">
+          <Section icon="M12 3 20 6v6c0 5-8 9-8 9s-8-4-8-9V6l8-3ZM8 12l3 3 5-6" title="Compétences mobilisées" subtitle="💡 Dans cette section, vous devez décrire les compétences qui étaient attendues dès le départ pour remplir votre mission et sur lesquelles vous vous êtes appuyé pour agir.">
             <TextArea label="Connaissances"
               help="👉  Ce que l’on sait : théories, faits, notions, concepts, règles... Savoirs théoriques ou procéduraux qui étaient nécéssaires pour aborder la situation qu'engendre l'expérience."
               value={editing.competencesMobilisees.connaissances}
@@ -671,7 +1021,7 @@ export default function ExperienceApp() {
               onChange={(v) => setEditing(s => ({ ...s, competencesMobilisees: { ...s.competencesMobilisees, savoirEtre: v } }))} />
           </Section>
 
-          <Section title="Compétences approchées ou acquises (développées)" subtitle="💡 Dans cette partie, vous devez réfléchir aux compétences que cette expérience vous a permis de révéler, développer ou renforcer. Ce sont les apprentissages concrets et les progrès réalisés grâce à cette expérience">
+          <Section icon="m6 10 6-6 6 6M12 4v12M5 20h14" title="Compétences approchées ou acquises (développées)" subtitle="💡 Dans cette partie, vous devez réfléchir aux compétences que cette expérience vous a permis de révéler, développer ou renforcer. Ce sont les apprentissages concrets et les progrès réalisés grâce à cette expérience">
             <TextArea label="Connaissances"
               help="👉  Savoirs théoriques ou procéduraux nouvellement découverts ou approfondis, acquis en toute ou partie."
               value={editing.competencesDeveloppees.connaissances}
@@ -686,7 +1036,7 @@ export default function ExperienceApp() {
               onChange={(v) => setEditing(s => ({ ...s, competencesDeveloppees: { ...s.competencesDeveloppees, savoirEtre: v } }))} />
           </Section>
 
-          <Section title="Points positifs / négatifs & bilan" subtitle="💡 Cette section vous permet de mettre en avant les réussites de votre expérience mais aussi d'analyser les aspects négatifs de votre expérience et expliquer comment vous les avez gérés" >
+          <Section icon="M9 4h6M9 3v4h6V3M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 12l2 2 5-5M8 18h8" title="Points positifs / négatifs & bilan" subtitle="💡 Cette section vous permet de mettre en avant les réussites de votre expérience mais aussi d'analyser les aspects négatifs de votre expérience et expliquer comment vous les avez gérés" >
             <TextArea label="Résultats"
               help="✔️ Il s'agit ici d'identifier et/ou lister des résultats concrets, livrables, effets mesurables... issus de votre activité dans la situation."
               value={editing.pointsPositifs.resultats}
@@ -713,23 +1063,28 @@ export default function ExperienceApp() {
 
           <div className="flex gap-2 justify-end print:hidden">
             {isEditing && <button type="button" onClick={resetForm} className="px-4 py-2 rounded-xl border border-slate-300 shadow-sm hover:bg-slate-50 transition">Annuler</button>}
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#4E2A84] text-white shadow-sm hover:opacity-90 transition">
+            <button type="submit" className="pop-primary px-4 py-2 rounded-xl bg-[#20234A] text-white shadow-sm hover:opacity-90 transition">
+              <svg className="pop-save-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2ZM7 3v6h10V3M7 21v-8h10v8" />
+              </svg>
               {isEditing ? "Enregistrer les modifications" : "Enregistrer la fiche"}
             </button>
           </div>
         </form>
 
+        <h2 className="pop-form-heading print:hidden">Mes Fiches, mes <span>Expériences</span></h2>
+        <div className="pop-library">
         {/* Recherche / Filtres */}
-        <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 print:hidden">
+        <div className="pop-library-filters print:hidden">
           <div className="grid md:grid-cols-3 gap-3">
             <label className="block">
               <span className="block text-sm font-medium mb-1 text-slate-700">Recherche plein texte</span>
-              <input className="w-full border border-slate-200 rounded-2xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#4E2A84]" placeholder="titre, mission, secteur, compétences..."
+              <input className="w-full border border-slate-200 rounded-2xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#20234A]" placeholder="titre, mission, secteur, compétences..."
                 value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
             <label className="block">
               <span className="block text-sm font-medium mb-1 text-slate-700">Filtrer par secteur</span>
-              <select className="w-full border border-slate-200 rounded-2xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#4E2A84]" value={filterSecteur} onChange={(e) => setFilterSecteur(e.target.value)}>
+              <select className="w-full border border-slate-200 rounded-2xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#20234A]" value={filterSecteur} onChange={(e) => setFilterSecteur(e.target.value)}>
                 <option value="">(Tous secteurs)</option>
                 {secteurs.map((s) => (<option key={s} value={s}>{s}</option>))}
               </select>
@@ -741,7 +1096,7 @@ export default function ExperienceApp() {
         </div>
 
         {/* Tableau */}
-        <div className="overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200">
+        <div className={`${printItem ? "print:hidden " : ""}overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200`}>
           <table className="min-w-full table-fixed text-sm">
             <colgroup>
               <col className="w-20" />            {/* N° */}
@@ -753,7 +1108,7 @@ export default function ExperienceApp() {
               <col />                             {/* Actions */}
             </colgroup>
 
-            <thead className="bg-[#4E2A84]">
+            <thead className="bg-[#20234A]">
               <tr>
                 {[
                   ["numero", "N°"],
@@ -789,30 +1144,30 @@ export default function ExperienceApp() {
               {filtered.length === 0 && (<tr><td colSpan={7} className="text-center text-slate-500 px-3 py-8">Aucune fiche pour l’instant.</td></tr>)}
               {filtered.map((x, i) => (
                 <tr key={x.id} className={"border-t border-slate-100 " + (i % 2 ? "bg-slate-50/40" : "bg-white") }>
-                  <td className="px-3 py-2 whitespace-nowrap">{x.numero}</td>
-                  <td className="px-3 py-2 min-w-[16rem]">
+                  <td data-label="N°" className="px-3 py-2 whitespace-nowrap">{x.numero}</td>
+                  <td data-label="Intitulé" className="px-3 py-2 min-w-[16rem]">
                     <div className="font-medium text-slate-800">{x.titre}</div>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {x.tags?.split(/[,;]/).map(t => t.trim()).filter(Boolean).slice(0,4).map((t, idx) => (
-                        <span key={idx} className="text-xs px-2 py-0.5 rounded-full bg-[#4E2A84]/10 text-[#4E2A84] border border-[#4E2A84]/20">{t}</span>
+                        <span key={idx} className="text-xs px-2 py-0.5 rounded-full bg-[#20234A]/10 text-[#20234A] border border-[#20234A]/20">{t}</span>
                       ))}
                     </div>
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{x.periode}</td>
-                  <td className="px-3 py-2 whitespace-normal break-words align-top">{x.secteur}</td>
-                  <td className="px-3 py-2">{x.typeOrganisation}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{new Date(x.createdAt).toLocaleDateString()}</td>
-                  <td className="px-3 py-2 print:hidden">
+                  <td data-label="Période" className="px-3 py-2 whitespace-nowrap">{x.periode}</td>
+                  <td data-label="Secteur" className="px-3 py-2 whitespace-normal break-words align-top">{x.secteur}</td>
+                  <td data-label="Organisation" className="px-3 py-2">{x.typeOrganisation}</td>
+                  <td data-label="Créée le" className="px-3 py-2 whitespace-nowrap">{new Date(x.createdAt).toLocaleDateString()}</td>
+                  <td data-label="Actions" className="px-3 py-2 print:hidden">
                     <div className="flex gap-2">
                       <button
                         className="px-2 py-1 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 transition"
                         onClick={() => printOne(x)}
                       >
-                        PDF
+                        <svg className="pop-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7v-7ZM17 11h.01" /></svg>PDF
                       </button>
-                      <button className="px-2 py-1 rounded-xl border border-slate-300 hover:bg-slate-50 transition" onClick={() => editItem(x)}>Éditer</button>
-                      <button className="px-2 py-1 rounded-xl border border-slate-300 hover:bg-slate-50 transition" onClick={() => duplicateItem(x)}>Dupliquer</button>
-                      <button className="px-2 py-1 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 transition" onClick={() => deleteItem(x.id)}>Supprimer</button>
+                      <button className="px-2 py-1 rounded-xl border border-slate-300 hover:bg-slate-50 transition" onClick={() => editItem(x)}><svg className="pop-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15v5Z" /></svg>Éditer</button>
+                      <button className="px-2 py-1 rounded-xl border border-slate-300 hover:bg-slate-50 transition" onClick={() => duplicateItem(x)}><svg className="pop-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 8h13v13H8V8ZM16 8V3H3v13h5" /></svg>Dupliquer</button>
+                      <button className="px-2 py-1 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 transition" onClick={() => deleteItem(x.id)}><svg className="pop-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Supprimer</button>
                     </div>
                   </td>
                 </tr>
@@ -820,9 +1175,106 @@ export default function ExperienceApp() {
             </tbody>
           </table>
         </div>
+        </div>
+
+        {printItem && (
+          <article className="pop-print-sheet hidden print:block">
+            <div className="mx-auto max-w-4xl bg-[#FFFEFB] p-8 text-slate-800">
+              <header className="mb-6 overflow-hidden rounded-2xl border border-[#20234A] bg-[#20234A] text-white shadow-sm">
+                <div className="flex items-start justify-between gap-6 p-6">
+                  <div>
+                    <p className="pop-print-eyebrow mb-2 text-xs font-bold uppercase tracking-[0.18em] text-[#F3B455]"><svg className="pop-print-brand" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <rect width="40" height="40" rx="11" fill="currentColor" />
+                  <circle cx="20" cy="20" r="12" stroke="white" strokeWidth="1.25" opacity=".9" />
+                  <path d="M20 8v2m12 10h-2M20 32v-2M8 20h2" stroke="white" strokeWidth="1.25" strokeLinecap="round" opacity=".65" />
+                  <path d="m26 14-3.5 8.5L14 26l3.5-8.5L26 14Z" stroke="white" strokeWidth="1.25" strokeLinejoin="round" />
+                  <path d="m26 14-8.5 3.5 5 5L26 14Z" fill="#C27832" stroke="#C27832" strokeWidth=".5" strokeLinejoin="round" />
+                  <circle cx="20" cy="20" r="1.25" fill="white" />
+                </svg>Fiche expérience</p>
+                    <h1 className="text-3xl font-bold leading-tight">{printItem.titre || "Fiche expérience"}</h1>
+                    <p className="mt-2 text-sm text-white/75">Synthèse imprimable de l'expérience enregistrée.</p>
+                  </div>
+                  <div className="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-right">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-white/70">N°</p>
+                    <p className="text-2xl font-bold">{printItem.numero || "-"}</p>
+                  </div>
+                </div>
+              </header>
+
+              <dl className="mb-5 grid grid-cols-2 gap-4 rounded-2xl border border-[#FFF0E0] bg-white p-4 shadow-sm">
+                <PrintField label="Période" value={printItem.periode} />
+                <PrintField label="Secteur" value={printItem.secteur} />
+                <PrintField label="Organisation" value={printItem.typeOrganisation} />
+                <PrintField label="Effectif" value={printItem.effectif} />
+              </dl>
+
+              <div className="space-y-4">
+                <PrintSection icon="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h4v12M2 21h20M8 7h4M8 11h4M8 15h4M8 21v-3h4v3" title="Contexte / Organisation">
+                  <PrintText label="Produits / marché / activité" value={printItem.produitsMarcheActivite} />
+                  <PrintText label="Climat social" value={printItem.climatSocial} />
+                  <PrintText label="Culture de l'entreprise" value={printItem.cultureEntreprise} />
+                </PrintSection>
+
+                <PrintSection icon="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M5 7h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM3 12a22 22 0 0 0 18 0M12 12v3" title="Rôle et activités">
+                  <PrintText label="Mission" value={printItem.mission} />
+                  <PrintText label="Responsabilités" value={printItem.responsabilites} />
+                  <PrintText label="Environnement" value={printItem.environnement} />
+                </PrintSection>
+
+                <PrintSection icon="M12 3 20 6v6c0 5-8 9-8 9s-8-4-8-9V6l8-3ZM8 12l3 3 5-6" title="Compétences mobilisées">
+                  <PrintText label="Connaissances" value={printItem?.competencesMobilisees?.connaissances} />
+                  <PrintText label="Savoir-faire" value={printItem?.competencesMobilisees?.savoirFaire} />
+                  <PrintText label="Savoir-être" value={printItem?.competencesMobilisees?.savoirEtre} />
+                </PrintSection>
+
+                <PrintSection icon="m6 10 6-6 6 6M12 4v12M5 20h14" title="Compétences développées">
+                  <PrintText label="Connaissances" value={printItem?.competencesDeveloppees?.connaissances} />
+                  <PrintText label="Savoir-faire" value={printItem?.competencesDeveloppees?.savoirFaire} />
+                  <PrintText label="Savoir-être" value={printItem?.competencesDeveloppees?.savoirEtre} />
+                </PrintSection>
+
+                <PrintSection icon="M9 4h6M9 3v4h6V3M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 12l2 2 5-5M8 18h8" title="Points positifs">
+                  <PrintText label="Résultats" value={printItem?.pointsPositifs?.resultats} />
+                  <PrintText label="Satisfactions" value={printItem?.pointsPositifs?.satisfactions} />
+                </PrintSection>
+
+                <PrintSection icon="M12 3 2 21h20L12 3ZM12 9v5m0 3h.01" title="Points négatifs">
+                  <PrintText label="Insatisfactions" value={printItem?.pointsNegatifs?.insatisfactions} />
+                  <PrintText label="Régulation" value={printItem?.pointsNegatifs?.regulation} />
+                </PrintSection>
+
+                <PrintSection icon="M9 4h6M9 3v4h6V3M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 12l2 2 5-5M8 18h8" title="Bilan et notes">
+                  <PrintText label="Bilan" value={printItem.bilan} />
+                  <PrintText label="Notes" value={printItem.notes} />
+                </PrintSection>
+
+                {printItem.tags && (
+                  <div className="break-inside-avoid rounded-2xl border border-[#FFF0E0] bg-white p-4 shadow-sm">
+                    <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-[#20234A]"><svg className="pop-print-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3h8l10 10-8 8L3 11V3ZM7 7h.01" /></svg>Mots-clés</h2>
+                    <div className="flex flex-wrap gap-2">
+                      {printItem.tags.split(/[,;]/).map(t => t.trim()).filter(Boolean).map((tag, idx) => (
+                        <span key={idx} className="rounded-full border border-[#F3B455] bg-[#FFF7EA] px-3 py-1 text-xs font-semibold text-[#8A4B12]">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <footer className="mt-6 flex items-center justify-between border-t border-slate-200 pt-3 text-[11px] text-slate-500">
+                <span>Fiches Expérience</span>
+                <span>
+                  Créée le {printItem.createdAt ? new Date(printItem.createdAt).toLocaleDateString() : "-"}
+                  {printItem.updatedAt && <> · Modifiée le {new Date(printItem.updatedAt).toLocaleDateString()}</>}
+                </span>
+              </footer>
+            </div>
+          </article>
+        )}
 
         {/* Vue d’impression dédiée pour une fiche (affichée uniquement en impression) */}
-        {printItem && (
+        {false && printItem && (
           <div className="hidden print:block">
             <div className="max-w-3xl mx-auto p-8">
               <h1 className="text-2xl font-bold text-center mb-6">{printItem.titre || "Fiche expérience"}</h1>
